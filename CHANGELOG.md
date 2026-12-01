@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bug where the `--task-status` and `--return-code` filters of `merlin detailed-status` only accepted filters in all caps
 - Bug where absolute path was required in the broker password field
 - Bug where potential studies list was not alphabetically sorted when running `merlin status <yaml>`
+- Bug where `needs_merlin_expansion` modified the caller's label list in place
 
 ## [1.12.2]
 ### Added
