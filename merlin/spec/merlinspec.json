@@ -210,6 +210,12 @@
         "properties": {
           "task_server": {"type": "string", "minLength": 1},
           "overlap": {"type": "boolean"},
+          "walltime_shutdown_buffer": {
+            "anyOf": [
+              {"type": "integer", "minimum": 1},
+              {"type": "string", "minLength": 1}
+            ]
+          },
           "workers": {
             "type": "object",
             "patternProperties": {

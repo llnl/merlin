@@ -42,6 +42,55 @@ Worker entries (both logical and physical), are not affected by this automatic g
 
 This automatic cleanup helps maintain database integrity and ensures the monitor is working with accurate, up-to-date information about active studies and runs. The garbage collection can be disabled using the `--disable-gc` option.
 
+## Shutting Down Workers Before the Walltime
+
+By default, workers keep running until the scheduler ends the allocation at its walltime limit. Tasks that were running or prefetched at that moment can stay unacknowledged in the broker until its visibility timeout passes, and the database can keep reporting the killed workers as running.
+
+Setting `walltime_shutdown_buffer` in the `merlin.resources` block makes the monitor shut down the workers of **its own allocation** that long before the walltime ends, and stop auto-restarting the workflow:
+
+```yaml
+merlin:
+    resources:
+        walltime_shutdown_buffer: "00:15:00"  # or 900 (seconds)
+        workers:
+            ...
+```
+
+The value must be a positive number of seconds or a `[[D-]HH:]MM:SS` string. Leaving it out (the default) keeps the monitor's previous behavior.
+
+### Supported Schedulers and Allocation Ownership
+
+- **Slurm only.** The monitor reads its allocation from `SLURM_JOB_ID` and `SLURM_CLUSTER_NAME`, and its remaining time from `squeue --noheader --jobs=<id> --format=%L` (normally every 30 seconds with an extra check at the threshold, each limited to 10 seconds).
+- A Flux instance running inside a Slurm job uses the Slurm job's identity and deadline. Deadlines of Flux jobs or instances nested inside it are **not** evaluated, so a shorter inner limit is not honored.
+- Under LSF, PBS, or native Flux, or if the Slurm variables are missing, malformed, or ambiguous (for example both Slurm and LSF variables are set), the feature is disabled with a warning and the monitor behaves as before.
+- Workers are targeted by allocation, not by name, host, queue, or PID. Each worker compares the request against the Slurm job and cluster it inherited, and only workers in the monitor's allocation shut down. Workers launched in the batch script (for example by `merlin run-workers`) inherit these variables.
+- Workers started with an older version of Merlin cannot verify their allocation. They are left running and reported in the monitor log.
+- Confirmations and coordination between monitors are stored in the results backend and require a Redis results backend. With other backends the monitor cannot confirm completion and reports the shutdown as unknown.
+
+### What Happens at the Buffer
+
+1. The monitor confirms the remaining time with Slurm (an extension cancels the shutdown) and records that a shutdown started for the allocation.
+2. Each worker in the allocation starts Celery's normal **warm shutdown**: it stops taking new tasks, finishes the tasks it is running, and returns prefetched tasks to the queue.
+3. The monitor keeps the allocation alive while workers drain. A worker only counts as stopped once it has recorded that its warm shutdown finished. A worker that simply stops replying is never counted as stopped.
+4. The monitor reports one of these results and exits without restarting the workflow:
+    - `completed`: every acknowledging worker confirmed shutdown and no unsupported reply was observed. Silent workers cannot be counted.
+    - `incomplete`: some acknowledging workers had not confirmed by the deadline (usually because their tasks were still running).
+    - `unknown`: no worker acknowledged, confirmations were unavailable, or an unsupported reply left allocation coverage uncertain. When joining a shutdown without a finite deadline, the monitor uses the configured buffer as its drain budget.
+    - `unsupported`: the task server does not support this shutdown.
+
+Runs are left unfinished so they can be resumed later with `merlin restart`.
+
+### Limitations
+
+- **Tasks longer than the buffer are not completed.** The warm shutdown waits for running tasks; if the allocation ends first, those tasks (and any tasks still prefetched by that worker) are lost from that worker and are retried later by the broker. Choose a buffer longer than your longest task, and consider `--prefetch-multiplier 1` in the worker `args` so fewer tasks are held per worker.
+- Tasks interrupted this way, or by any worker failure, may run again: Merlin does not guarantee exactly-once execution.
+- The monitor cannot bound broker or database calls that hang. If the broker stops responding, the shutdown can start late.
+- If the scheduler cannot be queried, the monitor keeps using the last deadline it obtained and starts the shutdown from it (logged as "degraded"). If it never obtained a deadline, it never starts a shutdown.
+
+### Multiple Monitors in One Allocation
+
+Monitors in the same allocation coordinate through the record in the results backend. When any of them reaches its buffer, it shuts down every worker of the allocation; the others then join that shutdown instead of restarting their workflows. In effect, the largest buffer among those monitors applies to the whole allocation.
+
 ## Using the Monitor
 
 Adding the `merlin monitor` command to your workflow process is as simple as putting it at the end of your worker-startup script. The below templates showcase how this is done for [Slurm](../../faq.md#what-is-slurm), [LSF](../../faq.md#what-is-lsf), and [Flux](../../faq.md#what-is-flux).

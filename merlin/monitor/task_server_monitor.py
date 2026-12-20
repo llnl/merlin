@@ -16,7 +16,7 @@ functionality, such as waiting for workers and checking task queues.
 """
 
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Optional, Set, Tuple
 
 from merlin.db_scripts.entities.run_entity import RunEntity
 
@@ -36,6 +36,14 @@ class TaskServerMonitor(ABC):
         run_worker_health_check: Check the health of workers and restart any that are dead.
         check_tasks: Abstract method to check the status of tasks in a workflow run.
             Must be implemented by subclasses.
+        request_allocation_shutdown: Ask the workers of one allocation to shut down.
+        mark_allocation_shutdown: Record that an allocation's walltime shutdown started.
+        allocation_shutdown_marked: Check whether that record exists.
+        shutdown_records: Return the workers that acknowledged and confirmed a shutdown.
+
+    The last four methods back the optional walltime shutdown (issue #581). They are
+    not abstract so existing task server monitors keep working; the defaults raise
+    `NotImplementedError`, which the monitor reports as "not supported".
     """
 
     @abstractmethod
@@ -84,3 +92,39 @@ class TaskServerMonitor(ABC):
         Returns:
             True if tasks are active in the workflow, False otherwise.
         """
+
+    def request_allocation_shutdown(self, allocation_token: str, timeout: float) -> List[Tuple[str, dict]]:
+        """
+        Ask every worker to shut down if it belongs to the given allocation.
+
+        Args:
+            allocation_token: Opaque token of the allocation whose workers should stop.
+            timeout: Seconds to collect worker replies.
+
+        Returns:
+            A list of `(worker name, reply)` pairs, one per replying worker process.
+        """
+        raise NotImplementedError
+
+    def mark_allocation_shutdown(self, allocation_token: str) -> bool:
+        """
+        Record that a walltime shutdown started for an allocation.
+
+        Returns:
+            True if the record was written.
+        """
+        raise NotImplementedError
+
+    def allocation_shutdown_marked(self, allocation_token: str) -> bool:
+        """Return True if a walltime shutdown was already started for this allocation."""
+        raise NotImplementedError
+
+    def shutdown_records(self, allocation_token: str) -> Optional[Tuple[Set[str], Set[str]]]:
+        """
+        Read the workers that acknowledged, and that confirmed completing, an allocation's shutdown.
+
+        Returns:
+            `(acknowledged instance IDs, stopped instance IDs)`, or None if the
+            records cannot be read.
+        """
+        raise NotImplementedError

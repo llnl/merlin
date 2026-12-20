@@ -19,6 +19,7 @@ from celery.backends.redis import RedisBackend  # noqa: F401 ; Needed for celery
 from celery.signals import celeryd_init, worker_process_init, worker_shutdown
 
 import merlin.common.security.encrypt_backend_traffic
+import merlin.workers.walltime_control  # noqa: F401 ; registers the walltime shutdown control command (issue #581)
 from merlin.common.enums import WorkerStatus
 from merlin.config import broker, celeryconfig, results_backend
 from merlin.config.configfile import CONFIG, is_local_mode

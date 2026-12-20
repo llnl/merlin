@@ -21,7 +21,7 @@ It provides methods to:
 
 import logging
 import time
-from typing import List, Set
+from typing import Callable, List, Optional, Set, Tuple
 
 from celery import Celery
 
@@ -31,6 +31,14 @@ from merlin.exceptions import NoWorkersException
 from merlin.monitor.task_server_monitor import TaskServerMonitor
 from merlin.study.celeryadapter import query_celery_queues
 from merlin.workers.handlers.celery_handler import CeleryWorkerHandler
+from merlin.workers.walltime_control import (
+    KEY_TTL,
+    SHUTDOWN_COMMAND,
+    acknowledged_key,
+    allocation_marker_key,
+    redis_client,
+    stopped_key,
+)
 
 
 LOG = logging.getLogger(__name__)
@@ -64,13 +72,15 @@ class CeleryMonitor(TaskServerMonitor):
         """
         self.worker_handler: CeleryWorkerHandler = CeleryWorkerHandler(merlin_db=merlin_db, app=app)
 
-    def wait_for_workers(self, workers: List[str], sleep: int):
+    def wait_for_workers(self, workers: List[str], sleep: int, sleep_fn: Optional[Callable[[float], None]] = None):
         """
         Wait for Celery workers to start up.
 
         Args:
             workers: A list of worker names or IDs to wait for.
             sleep: The interval (in seconds) between checks for worker availability.
+            sleep_fn: Function used to wait between checks (defaults to `time.sleep`).
+                The monitor passes a walltime-aware sleep that may raise to abort the wait.
 
         Raises:
             NoWorkersException: When workers don't start in (`self.sleep` * 10) seconds.
@@ -87,7 +97,7 @@ class CeleryMonitor(TaskServerMonitor):
                 break
 
             count += 1
-            time.sleep(sleep)
+            (sleep_fn or time.sleep)(sleep)
 
         if count == max_count:
             raise NoWorkersException("Monitor: no workers available to process the non-empty queue")
@@ -204,3 +214,64 @@ class CeleryMonitor(TaskServerMonitor):
         if total_jobs > 0:
             return True
         return False
+
+    def request_allocation_shutdown(self, allocation_token: str, timeout: float) -> List[Tuple[str, dict]]:
+        """
+        Broadcast the allocation-scoped shutdown command and collect every reply.
+
+        Each worker decides for itself whether it belongs to the allocation, so
+        duplicate worker names cannot widen the target set.
+
+        Args:
+            allocation_token: Opaque token of the allocation whose workers should stop.
+            timeout: Seconds to collect replies.
+
+        Returns:
+            A list of `(worker name, reply)` pairs, one per replying worker process.
+        """
+        from merlin.celery import app  # pylint: disable=import-outside-toplevel
+
+        replies = app.control.broadcast(
+            SHUTDOWN_COMMAND, arguments={"allocation": allocation_token}, reply=True, timeout=timeout
+        )
+        return [(name, reply) for item in replies or [] for name, reply in item.items()]
+
+    @staticmethod
+    def _records_client():
+        from merlin.celery import app  # pylint: disable=import-outside-toplevel
+
+        return redis_client(app)
+
+    def mark_allocation_shutdown(self, allocation_token: str) -> bool:
+        """
+        Record in the results backend that this allocation's walltime shutdown started.
+
+        Returns:
+            True if written, False if the results backend is not Redis.
+        """
+        client = self._records_client()
+        if client is None:
+            return False
+        client.set(allocation_marker_key(allocation_token), "started", ex=KEY_TTL)
+        return True
+
+    def allocation_shutdown_marked(self, allocation_token: str) -> bool:
+        """Return True if a monitor already started this allocation's walltime shutdown."""
+        client = self._records_client()
+        return client is not None and bool(client.exists(allocation_marker_key(allocation_token)))
+
+    def shutdown_records(self, allocation_token: str) -> Optional[Tuple[Set[str], Set[str]]]:
+        """
+        Read which worker instances acknowledged and which confirmed a completed shutdown.
+
+        Returns:
+            `(acknowledged, stopped)` instance ID sets, or None if the results backend is not Redis.
+        """
+        client = self._records_client()
+        if client is None:
+            return None
+
+        def members(key):
+            return {m.decode() if isinstance(m, bytes) else m for m in client.smembers(key)}
+
+        return members(acknowledged_key(allocation_token)), members(stopped_key(allocation_token))

@@ -62,7 +62,7 @@ STUDY_STEP_RUN = {
 
 PARAMETER = {"values", "label"}
 
-MERLIN_RESOURCES = {"task_server", "overlap", "workers"}
+MERLIN_RESOURCES = {"task_server", "overlap", "workers", "walltime_shutdown_buffer"}
 
 MERLIN = {"resources", "samples"}
 
