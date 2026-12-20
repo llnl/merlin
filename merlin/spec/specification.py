@@ -23,6 +23,7 @@ import yaml
 from maestrowf.datastructures.core.parameters import ParameterGenerator
 from maestrowf.specification import YAMLSpecification
 
+from merlin.common.allocation import parse_duration
 from merlin.spec import all_keys, defaults
 from merlin.utils import find_vlaunch_var, get_yaml_var, load_array_file, needs_merlin_expansion, repr_timedelta
 from merlin.workers.worker import MerlinWorker
@@ -381,6 +382,13 @@ class MerlinSpec(YAMLSpecification):  # pylint: disable=R0902
         YAMLSpecification.validate_schema("merlin", self.merlin, schema)
         # Verify the workers section within merlin block
         self._verify_workers()
+        # Verify the optional walltime shutdown buffer (issue #581)
+        buffer = (self.merlin.get("resources") or {}).get("walltime_shutdown_buffer")
+        if buffer is not None:
+            try:
+                parse_duration(buffer)
+            except ValueError as exc:
+                raise ValueError(f"Invalid merlin.resources.walltime_shutdown_buffer: {exc}") from exc
 
     def verify_batch_block(self, schema: Dict):
         """

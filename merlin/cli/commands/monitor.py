@@ -23,6 +23,7 @@ from argparse import ArgumentParser, Namespace, RawTextHelpFormatter
 from merlin.cli.commands.command_entry_point import CommandEntryPoint
 from merlin.cli.utils import get_merlin_spec_with_override
 from merlin.monitor.monitor import Monitor
+from merlin.monitor.walltime import WalltimeGuard, WalltimeShutdownRequired
 
 
 LOG = logging.getLogger("merlin")
@@ -103,12 +104,22 @@ class MonitorCommand(CommandEntryPoint):
                 checking the queue status again.
         """
         spec, _ = get_merlin_spec_with_override(args)
+        walltime_guard = WalltimeGuard.from_spec(spec)
 
         # Give the user time to queue up jobs in case they haven't already
-        time.sleep(args.sleep)
+        if walltime_guard is None:
+            time.sleep(args.sleep)
+        else:
+            try:
+                walltime_guard.sleep(args.sleep)
+            except WalltimeShutdownRequired:
+                pass  # the monitor handles the shutdown on its first check
 
-        # Monitor the allocation
-        monitor = Monitor(spec, args.sleep, args.task_server, no_restart=args.no_restart, auto_cleanup=not args.disable_gc)
+        # Monitor the allocation (walltime_guard is only passed when the feature is enabled)
+        extra = {} if walltime_guard is None else {"walltime_guard": walltime_guard}
+        monitor = Monitor(
+            spec, args.sleep, args.task_server, no_restart=args.no_restart, auto_cleanup=not args.disable_gc, **extra
+        )
         monitor.monitor_all_runs()
 
         LOG.info("Monitor: ... stop condition met")

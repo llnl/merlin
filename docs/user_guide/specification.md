@@ -383,6 +383,7 @@ The `resources` property of the `merlin` block allows users to customize task se
 | ------------- | --------- | ---- | ----------- |
 | `task_server` | No | str | The type of task server to use. **Currently "celery" is the only option.** (default: celery) |
 | `overlap` | No | bool | Flag to determine if multiple workers can pull tasks from overlapping queues. (default: False) |
+| `walltime_shutdown_buffer` | No | int or str | How long before the allocation's walltime ends the [monitor](monitoring/monitor_for_allocation.md#shutting-down-workers-before-the-walltime) should shut down this allocation's workers, as a positive number of seconds or a `[[D-]HH:]MM:SS` string. Only used under Slurm. (default: not set, which disables the feature) |
 | `workers` | No | List[dict] | A list of worker definitions. |
 
 The `workers` subproperty is where you can create custom workers to process your workflow. The keys that you provide under this property will become the names of your custom workers.

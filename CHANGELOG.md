@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional `merlin.resources.walltime_shutdown_buffer` spec setting: under Slurm, `merlin monitor` warm-shuts-down the workers of its own allocation that long before the walltime ends and stops auto-restarting the workflow (issue #581)
+  - Workers are targeted by allocation identity (`SLURM_CLUSTER_NAME` + `SLURM_JOB_ID`) through a new `merlin_walltime_shutdown` Celery control command, never by worker name, host, queue, or PID
+  - Shutdowns are reported as completed only for confirmed acknowledgements without unsupported replies; monitors in the same allocation coordinate through the results backend
+
 ### Changed
 - Removed old monitor code from v1.0
 - Moved `stop-workers` functionality to the `CeleryWorkerHandlers` class
